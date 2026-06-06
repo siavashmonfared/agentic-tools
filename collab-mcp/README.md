@@ -1,38 +1,59 @@
 # Collab MCP Server
 
-**Multi-agent collaboration between Claude Code and Codex via a shared brainstorm thread.**
+**Cross-agent brainstorming for Claude Code, Codex, Antigravity — and any CLI agent you add.**
 
-A lightweight [MCP](https://modelcontextprotocol.io/) server that gives both Claude Code and OpenAI Codex CLI shared tools for reading and writing to a common conversation thread. You direct the conversation -- switch between agents, ask for second opinions, and have one agent implement another's ideas.
+[![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
+[![MCP](https://img.shields.io/badge/protocol-MCP-purple.svg)](https://modelcontextprotocol.io/)
 
-No per-project configuration. Install once, use everywhere.
+A lightweight [MCP](https://modelcontextprotocol.io/) server that gives Claude Code, OpenAI Codex, and Google Antigravity a shared scratchpad so context is never lost when you switch between agents. You direct the conversation — ask for second (and third) opinions, have one agent implement another's idea, or run all three in parallel.
+
+New agents are registered by editing a single JSON config file. No code changes. No server restarts.
+
+---
+
+## Why This Exists
+
+AI coding agents are most useful when they **disagree**. Claude, Codex, and Antigravity have different training mixes, reasoning styles, and blind spots. Getting all three to weigh in on the same problem — and accumulating that context in a single thread — yields better designs and catches more bugs than any single agent alone.
+
+The problem: agents don't share context by default. You end up copy-pasting ideas across terminal windows and losing the thread of the conversation.
+
+Collab solves this with a shared markdown file that every agent reads and writes through MCP tools. The thread is plain text, git-friendly, and completely transparent — no black boxes.
+
+---
 
 ## Architecture
 
 ```
 You (human director)
- |
- |── Terminal 1 ──► Claude Code ──MCP──┐
- |                                     ▼
- |                              collab/server.py
- |                                     │
- |── Terminal 2 ──► Codex ─────MCP─────┘
-                                       │
-                                       ▼
-                              <project>/collab/THREAD.md
+ │
+ ├── Terminal 1 ──► Claude Code ──MCP──┐
+ │                                     ▼
+ ├── Terminal 2 ──► Codex ─────MCP───► collab/server.py
+ │                                     ▲        │
+ └── Terminal 3 ──► Antigravity ─MCP───┘        │
+                                                 ▼
+                                    <project>/collab/THREAD.md
 ```
 
-Both agents connect to the same MCP server, which manages a shared markdown thread per project. Entries are timestamped and tagged by agent name. The thread file is plain markdown -- human-readable, git-friendly, and editable by hand.
+All agents connect to the same MCP server, which manages one or more shared markdown threads per project. Entries are timestamped and tagged by agent name.
+
+A single agent (e.g. Claude) can also **dispatch prompts to other agents** via `collab_ask` — the server shells out to the target CLI, feeds it the full thread as context, and captures its reply back into the thread. No need to leave your Claude terminal.
+
+---
 
 ## Prerequisites
 
 - **Python 3.10+** with the `mcp` package
-- **Claude Code CLI** (Anthropic) and/or **Codex CLI** (OpenAI)
+- One or more of: **Claude Code CLI** (Anthropic), **Codex CLI** (OpenAI), **Antigravity CLI** (`agy`, Google)
 
 ```bash
 pip install mcp
 ```
 
-## Quick Start
+---
+
+## Installation
 
 ```bash
 git clone git@github.com:siavashmonfared/agentic-tools.git
@@ -41,92 +62,110 @@ cd agentic-tools/collab-mcp
 ```
 
 The install script automatically:
+
 1. Checks for Python + MCP SDK (installs if missing)
-2. Registers the MCP server globally for Claude Code
-3. Registers the MCP server globally for Codex
-4. Installs the `/collab` slash command for Claude Code
-5. Installs the `collab` skill for Codex
+2. Registers the MCP server globally for each detected agent
+3. Installs the `/collab` slash command for Claude Code
+4. Installs the `collab` skill for Codex
 
-**Restart both Claude Code and Codex after installing** to pick up the new MCP server.
+**Restart your agents after installing** to pick up the new MCP server.
 
-## What Gets Installed
+---
 
-| Component | Location | Purpose |
-|---|---|---|
-| MCP server | `<repo>/server.py` (runs in place) | Shared tool server for both agents |
-| Claude slash command | `~/.claude/commands/collab.md` | `/collab` entry point |
-| Claude MCP registration | `~/.claude.json` (user scope) | Global server config |
-| Codex skill | `~/.codex/skills/collab/SKILL.md` | Auto-loaded collaboration protocol |
-| Codex MCP registration | `~/.codex/config.toml` | Global server config |
+## The Agent Registry (`agents.json`)
+
+External CLI agents that `collab_ask` can dispatch to are defined in `agents.json`, next to `server.py`. The file is re-read on every call, so edits take effect **without restarting the server**.
+
+```json
+{
+  "agents": {
+    "codex": {
+      "display_name": "Codex",
+      "aliases": ["openai", "gpt"],
+      "cmd": ["codex", "exec", "--skip-git-repo-check", "-"],
+      "input_mode": "stdin",
+      "timeout_s": 1800,
+      "enabled": true
+    },
+    "antigravity": {
+      "display_name": "Antigravity",
+      "aliases": ["agy", "gemini", "google"],
+      "cmd": ["agy", "--print", "--dangerously-skip-permissions"],
+      "input_mode": "stdin",
+      "timeout_s": 1800,
+      "enabled": true
+    }
+  }
+}
+```
+
+| Field | Description |
+|---|---|
+| `display_name` | How the agent is tagged in the thread (`## ... -- Antigravity`) |
+| `aliases` | Alternate names for `collab_ask` (case-insensitive) |
+| `cmd` | CLI invocation as a token list. The CLI must print its answer to stdout. |
+| `input_mode` | `"stdin"` (prompt piped to stdin) or `"arg"` (prompt appended as final argument, or substituted for a `{prompt}` token) |
+| `timeout_s` | Default per-call timeout (overridable per call) |
+| `enabled` | `false` hides an agent without deleting its entry |
+
+**To add a new agent** (e.g. a local Ollama model, another cloud CLI): add an entry to `agents.json`. That's all — `collab_ask` and `collab_check` work with it immediately.
+
+---
 
 ## Usage
 
-### Workflow 1: Single Terminal (Claude orchestrates Codex)
+### Workflow 1: Single Terminal (one agent orchestrates the rest)
 
-Stay in Claude Code. Use natural language -- Claude calls Codex automatically via the `collab_ask_codex` tool:
+Stay in Claude Code. Use natural language — Claude calls other agents via `collab_ask`:
 
 ```
 You:    /collab
 Claude: No active thread. What topic?
 You:    How should we structure the auth module?
 Claude: [starts thread, shares its analysis]
-You:    Ask Codex what it thinks
-Claude: [calls Codex CLI, captures response into thread]
+You:    Ask Codex and Antigravity what they think
+Claude: [dispatches both CLIs, captures responses into thread]
 You:    I like Codex's event-driven approach. Implement it.
 Claude: [records decision, implements Codex's idea]
 ```
 
-### Workflow 2: Two Terminals (parallel sessions)
+### Workflow 2: Multiple Terminals (parallel independent sessions)
 
-Both agents run independently, sharing context through the thread:
+Open one terminal per agent. Each works independently; each sees the full conversation history via `collab_read`. Switch terminals at any point — the thread is the source of truth.
 
-1. **Terminal 1 (Claude Code):** Type `/collab` to start or catch up on a thread
-2. **Terminal 2 (Codex):** Mention "collab", "Claude", or "brainstorm" -- Codex reads the thread via its skill
-3. Switch back and forth. Each agent sees the full history when it catches up.
-
-### Example Prompts
-
-**In Claude Code:**
-```
-/collab                                    # Start or catch up
-"Ask Codex for a second opinion on X"      # Invoke Codex from Claude
-"What did Codex say?"                      # Read Codex's latest
-"I like Codex's approach, implement it"    # Record decision + act
-"Start a new thread about Y"              # Multiple threads per project
-```
-
-**In Codex:**
-```
-"Catch up on the collab thread"            # Read thread
-"What did Claude propose?"                 # See Claude's entries
-"I think we should try a different approach..."  # Appends to thread
-```
+---
 
 ## MCP Tools Reference
 
-All tools are available to both agents via the shared MCP server:
-
-| Tool | Args | Description |
+| Tool | Arguments | Description |
 |---|---|---|
 | `collab_start` | `topic`, `thread?`, `project_dir?` | Start a new brainstorm thread |
-| `collab_read` | `thread?`, `project_dir?` | Read the current thread |
+| `collab_read` | `thread?`, `project_dir?` | Read the current thread (call this at session start) |
 | `collab_append` | `message`, `agent`, `thread?`, `project_dir?` | Add a contribution (auto-timestamped) |
 | `collab_decide` | `decision`, `thread?`, `project_dir?` | Record a user decision |
-| `collab_get_since` | `agent`, `thread?`, `project_dir?` | Get entries since an agent's last post |
+| `collab_get_since` | `agent`, `thread?`, `project_dir?` | Get all entries since an agent's last post |
 | `collab_list` | `project_dir?` | List all threads in the project |
-| `collab_search` | `query`, `project_dir?` | Search across threads |
-| `collab_ask_codex` | `prompt`, `thread?`, `project_dir?`, `timeout_s?` | Send prompt to Codex CLI, stream response to log, capture into thread |
-| `collab_check_codex` | `thread?`, `project_dir?`, `tail_chars?` | Tail the active/last Codex log for a watchdog subagent |
+| `collab_search` | `query`, `project_dir?` | Full-text search across all threads |
+| `collab_agents` | `project_dir?` | List registered agents and their PATH status |
+| `collab_ask` | `agent`, `prompt`, `thread?`, `project_dir?`, `timeout_s?` | Dispatch a prompt to any registered agent, capture its reply |
+| `collab_check` | `agent`, `thread?`, `project_dir?`, `tail_chars?` | Tail the active (or most recent) log for any agent |
+| `collab_ask_codex` | `prompt`, `thread?`, `project_dir?`, `timeout_s?` | Shorthand for `collab_ask(agent="codex", ...)` |
+| `collab_check_codex` | `thread?`, `project_dir?`, `tail_chars?` | Shorthand for `collab_check(agent="codex", ...)` |
+| `collab_ask_antigravity` | `prompt`, `thread?`, `project_dir?`, `timeout_s?` | Shorthand for `collab_ask(agent="antigravity", ...)` |
+| `collab_check_antigravity` | `thread?`, `project_dir?`, `tail_chars?` | Shorthand for `collab_check(agent="antigravity", ...)` |
 
-- `thread` defaults to `"THREAD"` (i.e., `collab/THREAD.md`). Pass a name to use multiple threads.
-- `project_dir` defaults to the agent's current working directory.
-- `agent` should be `"Claude"` or `"Codex"` -- set automatically by each agent's skill/command.
-- `timeout_s` on `collab_ask_codex` defaults to `1800` (30 min). Codex output streams to a log file under `<project>/collab/_codex_logs/` during execution, so partial output survives timeouts and non-zero exits -- it's appended to the thread with a timeout marker rather than discarded.
-- `collab_check_codex` returns the tail of the most recent Codex log for a thread. Useful when a watchdog subagent wants to monitor progress while `collab_ask_codex` is still running, or to inspect a prior run after the fact.
+**Notes:**
+
+- `agent` on `collab_ask` / `collab_check` accepts any name or alias from `agents.json` (e.g. `"agy"`, `"gemini"`, `"gpt"`).
+- `thread` defaults to `"THREAD"` (i.e. `collab/THREAD.md`). Pass a name to maintain multiple threads per project.
+- `project_dir` defaults to the agent's working directory.
+- `timeout_s` defaults to the value in `agents.json`. Output streams to `<project>/collab/_<agent>_logs/` during execution, so **partial output survives timeouts and non-zero exits** — it is appended to the thread with a marker rather than discarded.
+
+---
 
 ## Thread Format
 
-Threads are plain markdown files in `<project>/collab/`:
+Threads are plain markdown files written to `<project>/collab/`:
 
 ```markdown
 # Collaboration: Auth module architecture
@@ -141,48 +180,57 @@ I'd suggest a middleware-based approach with JWT validation at the edge...
 
 ## 2026-04-14 10:05 -- Codex
 
-Building on Claude's middleware idea, I'd use an event-driven pattern
-where auth events propagate through a message bus...
+Building on Claude's middleware idea, I'd use an event-driven pattern for
+audit events so auth decisions don't block the hot path...
+
+## 2026-04-14 10:08 -- Antigravity
+
+Both approaches work, but consider a hybrid: edge validation for the hot
+path, event bus for audit and revocation signals...
 
 ## 2026-04-14 10:10 -- User
 
-**DECISION**: Going with Codex's event-driven approach.
-
-## 2026-04-14 10:12 -- Claude
-
-Implementing the event-driven auth module based on Codex's design...
+**DECISION**: Going with the hybrid Antigravity proposed.
 ```
 
-### Multiple Threads
+---
 
-You can run multiple threads in the same project:
+## How It Works
 
-```
-"Start a new thread called 'api-design'"   → collab/api-design.md
-"Start a thread about testing strategy"     → collab/testing_strategy.md
-"List all threads"                          → shows all active threads
-"Search for 'authentication' across threads"
-```
+1. Each agent connects to `server.py` via MCP (stdio transport).
+2. The server reads/writes plain markdown files in `<project>/collab/`.
+3. When an agent calls `collab_ask`, the server looks up the target in `agents.json`, builds the command (stdin or arg mode), spawns the CLI with the full thread as context, and streams stdout to a timestamped log under `<project>/collab/_<agent>_logs/`. A `_latest.log` pointer per thread lets `collab_check` tail a live run from a watchdog subagent.
+4. On completion, timeout, or non-zero exit, whatever was captured is appended to the thread (with a failure marker when applicable).
 
-## How It Works Under the Hood
+**No daemon. No database. No network calls** beyond the agent CLIs themselves. Just a Python script that manages markdown files and subprocesses.
 
-1. **Claude Code** connects to `server.py` via MCP (stdio transport, registered in `~/.claude.json`)
-2. **Codex** connects to the same `server.py` via MCP (stdio transport, registered in `~/.codex/config.toml`)
-3. Both agents get the same 9 tools. The server reads/writes plain markdown files in `<project>/collab/`
-4. When Claude calls `collab_ask_codex`, the server spawns `codex exec --skip-git-repo-check` and streams its stdout to a log file under `<project>/collab/_codex_logs/` so partial output survives timeouts. On success, timeout, or non-zero exit, whatever was captured is appended to the thread (with a marker on failure). A `_latest.log` pointer per thread lets `collab_check_codex` tail the active run from a watchdog subagent.
-5. Each agent has instructions (Claude: `/collab` command; Codex: `collab` skill) telling it the protocol -- when to read, when to append, how to tag entries
-
-**No daemon, no database, no network calls.** Just a Python script that manages markdown files.
+---
 
 ## Extending to Other Agents
 
-The server is agent-agnostic. Any MCP-capable agent can join by:
+1. Add an entry to `agents.json` (no code changes, no restart required).
+2. The agent's CLI must accept a prompt (via stdin or as a final argument) and print its response to stdout.
+3. `collab_ask` / `collab_check` work with it immediately. The per-agent log directory is created on first use.
 
-1. Registering the server in its MCP config
-2. Using `collab_append(message, agent="AgentName")` with a unique agent name
-3. Following the protocol: read on start, append key ideas, respect decisions
+Any MCP-capable agent can also join threads directly by registering the server in its own MCP config and calling `collab_append(message, agent="AgentName")`.
 
-The `collab_ask_codex` and `collab_check_codex` tools are Codex-specific, but the other 7 tools work with any agent.
+---
+
+## File Layout
+
+```
+collab-mcp/
+├── server.py          # MCP server — all tools implemented here
+├── agents.json        # Agent registry (re-read at runtime, no restart needed)
+├── install.sh         # One-shot installer for Claude, Codex, and Antigravity
+├── uninstall.sh       # Removes all registrations (project threads are preserved)
+├── claude/
+│   └── collab.md      # /collab slash command for Claude Code
+└── codex/
+    └── SKILL.md       # collab skill definition for Codex
+```
+
+---
 
 ## Uninstall
 
@@ -190,24 +238,9 @@ The `collab_ask_codex` and `collab_check_codex` tools are Codex-specific, but th
 ./uninstall.sh
 ```
 
-Removes the MCP server registrations and agent instructions. Thread files in your projects (`collab/` directories) are preserved.
+Removes MCP server registrations and agent instruction files. Thread files in your project `collab/` directories are **not** removed.
 
-## Manual Installation
-
-If you prefer not to use the install script:
-
-**Claude Code:**
-```bash
-claude mcp add --transport stdio --scope user collab -- python3 /path/to/server.py
-cp claude/collab.md ~/.claude/commands/collab.md
-```
-
-**Codex:**
-```bash
-codex mcp add collab -- python3 /path/to/server.py
-mkdir -p ~/.codex/skills/collab
-cp codex/SKILL.md ~/.codex/skills/collab/SKILL.md
-```
+---
 
 ## License
 

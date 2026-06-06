@@ -5,7 +5,7 @@ description: "Multi-agent collaboration via shared brainstorm thread. Use when t
 
 # Multi-Agent Collaboration
 
-You have collab MCP tools for brainstorming with other AI agents (Claude, etc.) and the user via a shared thread.
+You have collab MCP tools for brainstorming with other AI agents (Claude, Antigravity, etc.) and the user via a shared thread.
 
 ## Tools Available
 - `collab_read()` — Read the shared brainstorm thread
@@ -15,6 +15,9 @@ You have collab MCP tools for brainstorming with other AI agents (Claude, etc.) 
 - `collab_list()` — List all threads
 - `collab_search(query)` — Search across threads
 - `collab_start(topic)` — Start a new thread
+- `collab_agents()` — List external agents you can delegate to
+- `collab_ask(agent, prompt)` — Delegate a prompt to another agent (e.g. `agent="antigravity"`) and capture its reply into the thread
+- `collab_check(agent)` — Tail another agent's most recent run
 
 ## Protocol
 

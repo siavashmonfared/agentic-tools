@@ -14,5 +14,23 @@ if command -v codex &>/dev/null; then
     rm -rf "$HOME/.codex/skills/collab" && echo "[ok] Removed Codex collab skill"
 fi
 
+AGY_CONFIG="$HOME/.gemini/antigravity-cli/mcp_config.json"
+if [ -f "$AGY_CONFIG" ]; then
+    python3 - "$AGY_CONFIG" <<'PYEOF' && echo "[ok] Removed Antigravity MCP server" || echo "[skip] Antigravity collab entry not found"
+import json, sys, os
+p = sys.argv[1]
+try:
+    cfg = json.load(open(p))
+except Exception:
+    sys.exit(1)
+servers = cfg.get("mcpServers", {})
+if "collab" in servers:
+    del servers["collab"]
+    json.dump(cfg, open(p, "w"), indent=2)
+    sys.exit(0)
+sys.exit(1)
+PYEOF
+fi
+
 echo ""
 echo "Done. Thread files in project collab/ directories were not removed."

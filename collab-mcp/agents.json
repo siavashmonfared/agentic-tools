@@ -1,0 +1,21 @@
+{
+  "_comment": "Agent registry for the collab MCP server. Each entry defines how to invoke an external agent CLI. 'cmd' is the base command (a list of tokens). 'input_mode' is 'stdin' (prompt piped to stdin) or 'arg' (prompt appended as the final argument, or substituted for a '{prompt}' token if present). 'aliases' lets you address the agent by alternate names in collab_ask. 'display_name' is how the agent is tagged in the thread. 'enabled' false hides it without deleting it.",
+  "agents": {
+    "codex": {
+      "display_name": "Codex",
+      "aliases": ["openai", "gpt"],
+      "cmd": ["codex", "exec", "--skip-git-repo-check", "-"],
+      "input_mode": "stdin",
+      "timeout_s": 1800,
+      "enabled": true
+    },
+    "antigravity": {
+      "display_name": "Antigravity",
+      "aliases": ["agy", "gemini", "google", "agi"],
+      "cmd": ["agy", "--print", "--dangerously-skip-permissions"],
+      "input_mode": "stdin",
+      "timeout_s": 1800,
+      "enabled": true
+    }
+  }
+}

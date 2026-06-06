@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # ── Collab MCP Server Installer ─────────────────────────────────────────────
-# Sets up multi-agent collaboration between Claude Code and Codex.
+# Sets up multi-agent collaboration between Claude Code, Codex, and Antigravity.
 # Run: ./install.sh
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -77,19 +77,55 @@ else
     echo "       Install: https://github.com/openai/codex"
 fi
 
+# ── Antigravity setup ───────────────────────────────────────────────────────
+
+AGY_INSTALLED=false
+
+if command -v agy &>/dev/null; then
+    echo ""
+    echo "--- Antigravity (agy) ---"
+
+    AGY_CONFIG="$HOME/.gemini/antigravity-cli/mcp_config.json"
+    mkdir -p "$(dirname "$AGY_CONFIG")"
+
+    # Merge the collab server into Antigravity's mcp_config.json (create if absent).
+    python3 - "$AGY_CONFIG" "$SERVER_PATH" <<'PYEOF'
+import json, sys, os
+cfg_path, server_path = sys.argv[1], sys.argv[2]
+cfg = {}
+if os.path.exists(cfg_path):
+    try:
+        cfg = json.load(open(cfg_path))
+    except Exception:
+        cfg = {}
+cfg.setdefault("mcpServers", {})
+cfg["mcpServers"]["collab"] = {"command": "python3", "args": [server_path], "env": {}}
+json.dump(cfg, open(cfg_path, "w"), indent=2)
+print("[ok] MCP server registered for Antigravity")
+PYEOF
+
+    AGY_INSTALLED=true
+else
+    echo ""
+    echo "[skip] Antigravity CLI (agy) not found — skipping Antigravity setup"
+fi
+
 # ── Summary ─────────────────────────────────────────────────────────────────
 
 echo ""
 echo "=== Setup Complete ==="
 echo ""
 echo "Server:  $SERVER_PATH"
-$CLAUDE_INSTALLED && echo "Claude:  /collab command ready (restart Claude Code to activate)"
-$CODEX_INSTALLED  && echo "Codex:   collab skill ready (restart Codex to activate)"
+echo "Agents:  edit agents.json to add/remove dispatch targets (no restart needed)"
+$CLAUDE_INSTALLED && echo "Claude:       /collab command ready (restart Claude Code to activate)"
+$CODEX_INSTALLED  && echo "Codex:        collab skill ready (restart Codex to activate)"
+$AGY_INSTALLED    && echo "Antigravity:  MCP server registered (restart agy to activate)"
 echo ""
 echo "Usage:"
-echo "  1. Open Claude Code in any project directory"
-echo "  2. Type /collab to start a brainstorm"
-echo "  3. Open Codex in the same directory — mention 'collab' or 'Claude' and it catches up"
-echo "  4. Both agents read/write collab/THREAD.md in the project"
+echo "  1. Open any agent in a project directory"
+echo "  2. Type /collab (Claude) or mention 'collab' to start/catch up on a thread"
+echo "  3. From one agent, use collab_ask(agent='codex'|'antigravity', prompt=...) "
+echo "     to get a second/third opinion captured into the thread"
+echo "  4. All agents read/write collab/THREAD.md in the project"
 echo ""
 echo "To uninstall:  ./uninstall.sh"
