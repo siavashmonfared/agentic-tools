@@ -21,7 +21,10 @@ import re
 import shutil
 from datetime import datetime
 from pathlib import Path
-from mcp.server.fastmcp import FastMCP
+try:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP
+except ModuleNotFoundError:  # mcp 2.x renamed FastMCP -> MCPServer (same tool()/run() API)
+    from mcp.server.mcpserver import MCPServer as FastMCP
 
 mcp = FastMCP(
     "collab",
