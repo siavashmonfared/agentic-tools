@@ -83,11 +83,61 @@ def _collab_dir(project_dir: str | None = None) -> Path:
     return d
 
 
-def _thread_path(thread: str | None = None, project_dir: str | None = None) -> Path:
-    """Resolve path to a thread file."""
-    name = thread or "THREAD"
+def _active_path(project_dir: str | None = None) -> Path:
+    return _collab_dir(project_dir) / ".active"
+
+
+def _read_active(project_dir: str | None = None) -> str | None:
+    """Name of the thread collab_start last opened in this project, if any."""
+    p = _active_path(project_dir)
+    if p.exists():
+        return p.read_text().strip() or None
+    return None
+
+
+def _set_active(thread: str, project_dir: str | None = None) -> None:
+    _active_path(project_dir).write_text((thread or "").strip())
+
+
+def _thread_path(
+    thread: str | None = None,
+    project_dir: str | None = None,
+    use_active: bool = True,
+) -> Path:
+    """Resolve path to a thread file.
+
+    With no explicit ``thread``, fall back to the thread ``collab_start`` last
+    opened here (tracked in ``collab/.active``) before the legacy ``THREAD``
+    default — so a "start then append" flow works without re-passing the name
+    on every call. ``collab_start`` itself passes ``use_active=False`` so it
+    never resolves onto an already-active thread.
+    """
+    active = _read_active(project_dir) if use_active else None
+    name = thread or active or "THREAD"
     name = re.sub(r"[^a-zA-Z0-9_\-]", "_", name)
     return _collab_dir(project_dir) / f"{name}.md"
+
+
+def _list_threads(project_dir: str | None = None) -> list[str]:
+    """Thread names that exist in this project's collab dir."""
+    d = _collab_dir(project_dir)
+    return sorted(
+        p.stem for p in d.glob("*.md") if p.name != "AGENT_INSTRUCTIONS.md"
+    )
+
+
+def _no_thread_msg(project_dir: str | None = None) -> str:
+    """Miss message that names the threads that *do* exist, so a wrong or
+    missing thread name is recoverable instead of looking like nothing was
+    ever started."""
+    names = _list_threads(project_dir)
+    if names:
+        return (
+            "No matching thread. Existing threads here: "
+            + ", ".join(names)
+            + ". Pass thread=<name>, or collab_start to open a new one."
+        )
+    return "No thread found. Use collab_start to begin."
 
 
 def _read_thread(thread: str | None = None, project_dir: str | None = None) -> str:
@@ -127,7 +177,9 @@ def collab_start(
         thread: Optional thread name (defaults to THREAD).
         project_dir: Project directory (defaults to cwd).
     """
-    p = _thread_path(thread, project_dir)
+    p = _thread_path(thread, project_dir, use_active=False)
+    # Focus this thread so collab_read/append/decide default to it.
+    _set_active(p.stem, project_dir)
     if p.exists() and p.read_text().strip():
         return f"Thread {p.name} already exists. Use collab_read to catch up, or pick a new thread name."
 
@@ -174,7 +226,7 @@ def collab_read(
     """
     content = _read_thread(thread, project_dir)
     if not content:
-        return "No thread found. Use collab_start to begin."
+        return _no_thread_msg(project_dir)
     return content
 
 
@@ -197,7 +249,7 @@ def collab_append(
         project_dir: Project directory (defaults to cwd).
     """
     if not _read_thread(thread, project_dir):
-        return "No thread found. Use collab_start first."
+        return _no_thread_msg(project_dir)
     return _append_to_thread(message, agent, thread, project_dir)
 
 
@@ -215,7 +267,7 @@ def collab_decide(
         project_dir: Project directory (defaults to cwd).
     """
     if not _read_thread(thread, project_dir):
-        return "No thread found. Use collab_start first."
+        return _no_thread_msg(project_dir)
     return _append_to_thread(f"**DECISION**: {decision}", "User", thread, project_dir)
 
 
@@ -236,7 +288,7 @@ def collab_get_since(
     """
     content = _read_thread(thread, project_dir)
     if not content:
-        return "No thread found."
+        return _no_thread_msg(project_dir)
 
     pattern = rf"^## .+ -- {re.escape(agent)}$"
     matches = list(re.finditer(pattern, content, re.MULTILINE))
@@ -364,7 +416,7 @@ def _run_agent(
         return f"Error: `{cmd0}` CLI for agent '{display}' not found on PATH."
 
     if not _read_thread(thread, project_dir):
-        return "No thread found. Use collab_start first."
+        return _no_thread_msg(project_dir)
 
     if timeout_s is None:
         timeout_s = int(spec.get("timeout_s", 1800))
